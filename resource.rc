@@ -1,3 +1,34 @@
+#include <windows.h>
 #include "resource.h"
 
 1 24 "app.manifest"
+IDI_APP ICON "app.ico"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION     VER_MAJOR, VER_MINOR, VER_PATCH, VER_BUILD
+PRODUCTVERSION  VER_MAJOR, VER_MINOR, VER_PATCH, VER_BUILD
+FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
+FILEFLAGS       0
+FILEOS          VOS_NT_WINDOWS32
+FILETYPE        VFT_APP
+FILESUBTYPE     VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404B0"
+        BEGIN
+            VALUE "CompanyName",      "Internal Network Tools"
+            VALUE "FileDescription",  "IP Switch Tool"
+            VALUE "FileVersion",      "1.1.0.0"
+            VALUE "InternalName",     "IPSwitch"
+            VALUE "LegalCopyright",   "Internal use only"
+            VALUE "OriginalFilename", "IPSwitch.exe"
+            VALUE "ProductName",      "IPSwitch"
+            VALUE "ProductVersion",   "1.1.0.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0804, 1200
+    END
+END

@@ -2,7 +2,6 @@
 
 #include <windows.h>
 #include <commctrl.h>
-#include <shellapi.h>
 #include <string>
 
 #include "resource.h"
@@ -47,28 +46,6 @@ static bool isRunningAsAdmin()
 
     CloseHandle(token);
     return elevated != FALSE;
-}
-
-static bool relaunchAsAdmin()
-{
-    wchar_t exePath[MAX_PATH] = {};
-    if (!GetModuleFileNameW(nullptr, exePath, MAX_PATH))
-        return false;
-
-    SHELLEXECUTEINFOW sei = {};
-    sei.cbSize = sizeof(sei);
-    sei.fMask = SEE_MASK_NOCLOSEPROCESS;
-    sei.lpVerb = L"runas";
-    sei.lpFile = exePath;
-    sei.nShow = SW_SHOW;
-
-    if (!ShellExecuteExW(&sei))
-        return false;
-
-    if (sei.hProcess)
-        CloseHandle(sei.hProcess);
-
-    return true;
 }
 
 static std::wstring shortenTip(const std::wstring& text, size_t maxLen = 120)
@@ -134,6 +111,14 @@ static void refreshStatus()
     std::wstring text;
     if (g_adapter.isDhcpEnabled) {
         text = L"当前: 自动获取IP";
+        if (!g_adapter.ipv4Address.empty()) {
+            text += L" ";
+            text += std::wstring(g_adapter.ipv4Address.begin(), g_adapter.ipv4Address.end());
+        }
+    } else if (g_adapter.ipv4Address == "192.168.199.100") {
+        text = L"当前: 人脸识别 192.168.199.100";
+    } else if (g_adapter.ipv4Address == "10.16.10.100") {
+        text = L"当前: 车间二楼门禁 10.16.10.100";
     } else {
         text = L"当前: 静态IP ";
         if (!g_adapter.ipv4Address.empty()) {
@@ -197,7 +182,7 @@ static void startSwitch(bool toStatic)
     EnableWindow(g_hBtnFace, FALSE);
     EnableWindow(g_hBtnDoor, FALSE);
 
-    setTipText(2, toStatic ? L"正在切换为人脸识别模式..." : L"正在切换为自动获取IP...");
+    setTipText(2, toStatic ? L"正在切换为人脸识别模式..." : L"正在切换为车间二楼门禁模式...");
 
     auto* p = new WorkerParams();
     p->toStatic = toStatic;
@@ -349,7 +334,11 @@ int WINAPI wWinMain(_In_ HINSTANCE hInst, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ i
     wc.hCursor       = LoadCursorW(nullptr, IDC_ARROW);
     wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
     wc.lpszClassName = CLASS_NAME;
-    wc.hIcon         = LoadIconW(nullptr, IDI_APPLICATION);
+    wc.hIcon         = LoadIconW(hInst, MAKEINTRESOURCEW(IDI_APP));
+    wc.hIconSm       = reinterpret_cast<HICON>(LoadImageW(
+        hInst, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON, 16, 16, 0));
+    if (!wc.hIcon)
+        wc.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
 
     if (!RegisterClassExW(&wc))
         return 1;
@@ -372,19 +361,9 @@ int WINAPI wWinMain(_In_ HINSTANCE hInst, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ i
         return 1;
 
     if (!g_isAdmin) {
-        const int choice = MessageBoxW(
-            nullptr,
-            L"修改 IP 需要管理员权限。\n\n是否现在以管理员身份重新启动？",
-            WINDOW_TITLE,
-            MB_ICONQUESTION | MB_YESNO
-        );
-
-        if (choice == IDYES && relaunchAsAdmin())
-            return 0;
-
         MessageBoxW(
             nullptr,
-            L"未获取管理员权限，切换 IP 时会提示「拒绝访问」。\n\n建议关闭程序后，右键 IPSwitch.exe → 以管理员身份运行。",
+            L"修改 IP 需要管理员权限。\n\n请关闭后右键 IPSwitch.exe → 以管理员身份运行。",
             WINDOW_TITLE,
             MB_ICONWARNING | MB_OK
         );

@@ -17,7 +17,7 @@
 #pragma comment(lib, "oleaut32.lib")
 #pragma comment(lib, "wbemuuid.lib")
 
-static bool waitForTargetState(int ifIndex, bool wantStatic, int maxAttempts = 5);
+static bool waitForStaticIp(int ifIndex, const char* expectedIp, int maxAttempts = 5);
 
 static std::wstring ansiToWide(const std::string& text)
 {
@@ -437,7 +437,12 @@ static HRESULT wmiCreateInParams(
     return hr;
 }
 
-static SwitchResult wmiSwitchToStatic(int ifIndex)
+static SwitchResult wmiSwitchToStaticIp(
+    int ifIndex,
+    const wchar_t* ip,
+    const wchar_t* mask,
+    const char* expectedIp,
+    const wchar_t* successMessage)
 {
     recordRun(L"WMI EnableStatic", L"Begin", 0, -999);
 
@@ -462,9 +467,9 @@ static SwitchResult wmiSwitchToStatic(int ifIndex)
 
     VARIANT ipVar;
     VARIANT maskVar;
-    hr = variantSetStringArray(ipVar, L"192.168.199.100");
+    hr = variantSetStringArray(ipVar, ip);
     if (SUCCEEDED(hr))
-        hr = variantSetStringArray(maskVar, L"255.255.0.0");
+        hr = variantSetStringArray(maskVar, mask);
     if (SUCCEEDED(hr))
         hr = inParams->Put(L"IPAddress", 0, &ipVar, 0);
     if (SUCCEEDED(hr))
@@ -489,80 +494,13 @@ static SwitchResult wmiSwitchToStatic(int ifIndex)
 
     recordRun(L"WMI EnableStatic", L"ExecMethod", static_cast<std::uint32_t>(hr), returnValue);
 
-    if (SUCCEEDED(hr) && isWmiSuccess(returnValue)) {
+    if ((SUCCEEDED(hr) && isWmiSuccess(returnValue)) || waitForStaticIp(ifIndex, expectedIp)) {
         result.success = true;
-        result.message = L"已切换为人脸识别模式";
-    } else if (waitForTargetState(ifIndex, true)) {
-        result.success = true;
-        result.message = L"已切换为人脸识别模式";
+        result.message = successMessage;
     } else {
         result.success = false;
         result.message = formatWmiError(L"EnableStatic", hr, returnValue);
     }
-    return result;
-}
-
-static SwitchResult wmiSwitchToDhcp(int ifIndex)
-{
-    recordRun(L"WMI EnableDHCP", L"Begin", 0, -999);
-
-    WmiSession session;
-    SwitchResult result = {};
-    if (!openWmiSession(session)) {
-        recordRun(L"WMI EnableDHCP", L"CoInitialize", 0, -1);
-        result.success = false;
-        result.message = L"切换失败：无法初始化 WMI";
-        return result;
-    }
-
-    int returnValue = -1;
-    HRESULT hr = wmiInvokeMethod(session.services, ifIndex, L"EnableDHCP", nullptr, returnValue);
-    recordRun(L"WMI EnableDHCP", L"ExecMethod", static_cast<std::uint32_t>(hr), returnValue);
-
-    if (FAILED(hr) || !isWmiSuccess(returnValue)) {
-        if (waitForTargetState(ifIndex, false)) {
-            closeWmiSession(session);
-            result.success = true;
-            result.message = L"已切换为自动获取IP";
-            return result;
-        }
-        closeWmiSession(session);
-        result.success = false;
-        result.message = formatWmiError(L"EnableDHCP", hr, returnValue);
-        return result;
-    }
-
-    IWbemClassObject* dnsParams = nullptr;
-    hr = wmiCreateInParams(session.services, L"SetDNSServerSearchOrder", &dnsParams);
-    if (SUCCEEDED(hr) && dnsParams) {
-        VARIANT dnsVar;
-        VariantInit(&dnsVar);
-        dnsVar.vt = VT_NULL;
-        dnsParams->Put(L"DNSServerSearchOrder", 0, &dnsVar, 0);
-
-        int dnsReturn = -1;
-        const HRESULT dnsHr = wmiInvokeMethod(
-            session.services,
-            ifIndex,
-            L"SetDNSServerSearchOrder",
-            dnsParams,
-            dnsReturn
-        );
-        dnsParams->Release();
-        recordRun(L"WMI SetDNSServerSearchOrder", L"ExecMethod",
-                  static_cast<std::uint32_t>(dnsHr), dnsReturn);
-
-        if (FAILED(dnsHr) || (!isWmiSuccess(dnsReturn) && dnsReturn != 0)) {
-            closeWmiSession(session);
-            result.success = false;
-            result.message = formatWmiError(L"SetDNSServerSearchOrder", dnsHr, dnsReturn);
-            return result;
-        }
-    }
-
-    closeWmiSession(session);
-    result.success = true;
-    result.message = L"已切换为自动获取IP";
     return result;
 }
 
@@ -626,17 +564,7 @@ bool detectAdapter(AdapterInfo& info)
     return true;
 }
 
-static bool isTargetStatic(const AdapterInfo& info)
-{
-    return !info.isDhcpEnabled && info.ipv4Address == "192.168.199.100";
-}
-
-static bool isTargetDhcp(const AdapterInfo& info)
-{
-    return info.isDhcpEnabled;
-}
-
-static bool waitForTargetState(int ifIndex, bool wantStatic, int maxAttempts)
+static bool waitForStaticIp(int ifIndex, const char* expectedIp, int maxAttempts)
 {
     for (int i = 0; i < maxAttempts; ++i) {
         if (i > 0)
@@ -646,7 +574,7 @@ static bool waitForTargetState(int ifIndex, bool wantStatic, int maxAttempts)
         if (!detectAdapter(info) || info.ifIndex != ifIndex)
             continue;
 
-        if (wantStatic ? isTargetStatic(info) : isTargetDhcp(info))
+        if (!info.isDhcpEnabled && info.ipv4Address == expectedIp)
             return true;
     }
     return false;
@@ -786,7 +714,13 @@ static int runNetshWithAdapter(const std::wstring& commandPrefix,
 
 SwitchResult switchToStatic(const AdapterInfo& adapter)
 {
-    SwitchResult result = wmiSwitchToStatic(adapter.ifIndex);
+    SwitchResult result = wmiSwitchToStaticIp(
+        adapter.ifIndex,
+        L"192.168.199.100",
+        L"255.255.0.0",
+        "192.168.199.100",
+        L"已切换为人脸识别模式"
+    );
     if (result.success)
         return result;
 
@@ -799,7 +733,8 @@ SwitchResult switchToStatic(const AdapterInfo& adapter)
     );
 
     const std::wstring wOutput = trimWide(ansiToWide(output));
-    if (exitCode == 0 || isBenignNetshMessage(wOutput) || waitForTargetState(adapter.ifIndex, true)) {
+    if (exitCode == 0 || isBenignNetshMessage(wOutput) ||
+        waitForStaticIp(adapter.ifIndex, "192.168.199.100")) {
         result.success = true;
         result.message = L"已切换为人脸识别模式";
     } else {
@@ -811,47 +746,33 @@ SwitchResult switchToStatic(const AdapterInfo& adapter)
 
 SwitchResult switchToDhcp(const AdapterInfo& adapter)
 {
-    SwitchResult result = wmiSwitchToDhcp(adapter.ifIndex);
+    // 车间二楼门禁：固定静态 IP 10.16.10.100（函数名沿用历史接口）
+    SwitchResult result = wmiSwitchToStaticIp(
+        adapter.ifIndex,
+        L"10.16.10.100",
+        L"255.255.255.0",
+        "10.16.10.100",
+        L"已切换为车间二楼门禁模式"
+    );
     if (result.success)
         return result;
 
-    std::string addrOutput;
-    const int addrExit = runNetshWithAdapter(
+    std::string output;
+    const int exitCode = runNetshWithAdapter(
         L"ipv4 set address ",
-        L" source=dhcp",
+        L" source=static address=10.16.10.100 mask=255.255.255.0",
         adapter,
-        addrOutput
+        output
     );
 
-    const std::wstring addrMsg = trimWide(ansiToWide(addrOutput));
-    if (addrExit != 0 && !isBenignNetshMessage(addrMsg) && !waitForTargetState(adapter.ifIndex, false)) {
-        result.success = false;
-        result.message = formatSwitchError(addrOutput, addrExit, L"切换失败：设置 DHCP 地址失败");
-        return result;
-    }
-
-    if (waitForTargetState(adapter.ifIndex, false, 1)) {
+    const std::wstring wOutput = trimWide(ansiToWide(output));
+    if (exitCode == 0 || isBenignNetshMessage(wOutput) ||
+        waitForStaticIp(adapter.ifIndex, "10.16.10.100")) {
         result.success = true;
-        result.message = L"已切换为自动获取IP";
-        return result;
-    }
-
-    std::string dnsOutput;
-    const int dnsExit = runNetshWithAdapter(
-        L"ipv4 set dns ",
-        L" source=dhcp",
-        adapter,
-        dnsOutput
-    );
-
-    const std::wstring dnsMsg = trimWide(ansiToWide(dnsOutput));
-    if (dnsExit != 0 && !isBenignNetshMessage(dnsMsg) && !waitForTargetState(adapter.ifIndex, false)) {
+        result.message = L"已切换为车间二楼门禁模式";
+    } else {
         result.success = false;
-        result.message = formatSwitchError(dnsOutput, dnsExit, L"切换失败：设置 DNS 失败");
-        return result;
+        result.message = formatSwitchError(output, exitCode, L"切换失败：设置门禁静态 IP 失败");
     }
-
-    result.success = true;
-    result.message = L"已切换为自动获取IP";
     return result;
 }

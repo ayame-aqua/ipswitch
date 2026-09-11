@@ -23,7 +23,7 @@ main.o: main.cpp network.h resource.h
 network.o: network.cpp network.h
 	$(CXX) $(CXXFLAGS) -c network.cpp -o network.o
 
-resource.o: resource.rc app.manifest resource.h
+resource.o: resource.rc app.manifest resource.h app.ico
 	$(WINDRES) resource.rc -o resource.o
 
 clean:
